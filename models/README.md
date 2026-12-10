@@ -22,5 +22,8 @@ photos they never trained on. Using V1's saved predictions, restricted to those 
 | The 1,102 test photos used for V3/V4 | 77.9% (858/1,102), 95% CI 75.3–80.2% |
 | The other 194 photos | 78.9% (153/194) |
 
-V1 is no more accurate on the 194 photos than on the 1,102, so there is no sign that it memorised them.
+V1 was trained with 15% of the Central Java photos. Re-running the notebook's split
+(`train_test_split(test_size=0.85, random_state=42, stratify=label)`) on the photo order from V1's evaluation
+gives exactly the same 1,102 test photos that V3 and V4 use, so V1's 15% is almost certainly these 194 photos.
+V1 is no more accurate on them than on the 1,102 it never saw, so including them barely changes its score.
 The fair comparison on Central Java is V1 77.9%, V3 74.4%, V4 77.6%.
