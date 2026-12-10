@@ -1,7 +1,7 @@
 # Earlier EfficientNetB0 model (V1)
 
 This is the intermediate model that `notebooks/CodeV2.1 (Current).ipynb` loads and evaluates
-but does not train. It was trained in an earlier notebook (CodeV2 Old, not included in this repo).
+but does not train. It was trained in an earlier notebook (TestCode.ipynb, not included in this repo).
 The final model is `github_streamlit/Model/efficientnet_adapted_v4_noleak.keras`.
 
 V1 was trained on 9,376 lab photos, 194 Central Java photos (15%) and 15 PlantDoc test photos.
