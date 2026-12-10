@@ -1,0 +1,17 @@
+PlantDoc tanpa 12 foto uji yang punya kembaran di folder lab (pHash <= 6)
+                       precision    recall  f1-score   support
+
+   Corn___Common_rust       0.60      1.00      0.75         3
+Corn___Gray_leaf_spot       0.18      1.00      0.31         2
+       Corn___healthy       0.00      0.00      0.00        13
+    Grape___Black_rot       0.67      1.00      0.80         2
+      Grape___healthy       0.91      0.91      0.91        11
+Potato___Early_blight       0.20      1.00      0.33         2
+ Potato___Late_blight       0.82      0.60      0.69        15
+Tomato___Early_blight       0.05      0.50      0.09         2
+ Tomato___Late_blight       0.36      0.71      0.48         7
+     Tomato___healthy       1.00      0.15      0.26        33
+
+             accuracy                           0.43        90
+            macro avg       0.48      0.69      0.46        90
+         weighted avg       0.69      0.43      0.42        90
