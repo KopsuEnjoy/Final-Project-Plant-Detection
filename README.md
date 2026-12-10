@@ -12,6 +12,9 @@ confidence threshold that refuses unclear photos.
 | `web_app/` | The same model running fully in the browser (ONNX Runtime Web). Open `index.html`; photos never leave the device |
 | `notebooks/CodeV2.1 (Current).ipynb` | Original experiments: MobileNetV2 baseline and EfficientNetB0 models up to V3 |
 | `notebooks/Retrain_V4_NoLeak.ipynb` | Final model (V4): duplicate check, retraining and evaluation |
+| `notebooks/archive/` | Earlier notebooks and the V3 training script, kept for history (see its README) |
+| `hf_space/` | Gradio version of the app for a Hugging Face Space (uses the same V4 model) |
+| `hf_space_docker_option/` | Dockerfile to run the Streamlit app as a Docker Space |
 
 ## Results (model V4)
 

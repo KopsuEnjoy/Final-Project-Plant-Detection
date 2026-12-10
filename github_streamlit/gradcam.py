@@ -122,8 +122,8 @@ def superposition_gradcam(img_input, heatmap, alpha=0.4):
 
     except ImportError:
         # Pure PIL / Matplotlib fallback if cv2 is not installed
-        import matplotlib.cm as cm
-        jet = cm.get_cmap("jet")
+        import matplotlib
+        jet = matplotlib.colormaps["jet"]  # cm.get_cmap was removed in matplotlib 3.9
         jet_colors = jet(heatmap)[:, :, :3]  # drop alpha
         jet_img = Image.fromarray((jet_colors * 255).astype(np.uint8)).resize((orig_w, orig_h), Image.BILINEAR)
         superimposed = Image.blend(original_img, jet_img, alpha=alpha)
