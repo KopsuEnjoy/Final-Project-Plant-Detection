@@ -40,8 +40,8 @@ folders (see "Why V4"). With those 12 included the score is 46.1% (47/102). Clea
 `results/plantdoc_v4_confusion_matrix_90_clean.png`; per-class report:
 `results/efficientnet_v4_plantdoc_90_clean_report.txt`.
 
-For comparison, the MobileNetV2 baseline trained on the lab folders only (which include about 610
-PlantWildV2 field photos in its training split) scored about 96% on lab
+For comparison, the MobileNetV2 baseline trained on the lab folders only (whose training split includes 563
+of the 877 PlantWildV2 field photos) scored about 96% on lab
 photos (95.6–96.6% over 3 seeds) but only 21–35% on the Central Java photos.
 
 ![Accuracy of every model on the 3 test sets](results/all_versions_comparison_chart.png)
@@ -57,7 +57,7 @@ practically equal.
 
 | Data | Photos | Used for |
 |---|---|---|
-| Lab folders (12 classes): PlantVillage plus 877 PlantWildV2 field photos in the 6 disease classes PlantWildV2 shares with us | 13,382: 9,376 train / 2,000 val / 2,006 test | Training, validation, internal test. The split is the dataset's own `Train`/`Val`/`Test` folders (about 70/15/15), listed in `split_dataset.csv` |
+| Lab folders (12 classes): PlantVillage plus 877 PlantWildV2 field photos in the 6 disease classes PlantWildV2 shares with us | 13,382: 9,376 train / 2,000 val / 2,006 test (PlantWildV2: 563 / 264 / 50) | Training, validation, internal test. The split is the dataset's own `Train`/`Val`/`Test` folders (about 70/15/15), listed in `split_dataset.csv` |
 | Central Java potato photos ([Mendeley](https://data.mendeley.com/datasets/ptz377bwb8)) | 1,296 (Fungi 748, Phytopthora 347, Healthy 201) | 194 (15%, stratified, `random_state=42`) for training, 1,102 for testing |
 | PlantDoc web photos | 674 extra training photos (722 minus 48 duplicates) + 90 test photos (102 minus 12 also found in the lab folders) | Training and external test |
 
@@ -85,9 +85,9 @@ compared every external test photo with all 13,382 lab photos:
 
 - Central Java: 0 of 1,102 test photos have a copy in the lab folders.
 - PlantDoc: 12 of 102 test photos do (7 in lab train, 4 in lab val, 1 in lab test), listed in
-  `results/leak_check/plantdoc_test_vs_lab_overlap.csv`. The most likely reason is that PlantDoc and
-  the field photos in the lab folders were both collected from the web. 11 of the 12 lab copies have
-  `_google_` in their file name; where those files came from has not been traced.
+  `results/leak_check/plantdoc_test_vs_lab_overlap.csv`. All 12 lab copies are among the 877 PlantWildV2 photos
+  (in this copy of PlantWildV2 most files are named like `corn_rust_google_0018.jpg`). The most likely
+  reason is that PlantDoc and PlantWildV2 were both collected from the web.
 
 The model was not retrained: 11 photos out of about 10,000 training photos would not change it
 measurably. Instead the 12 photos are left out of the PlantDoc test, giving 43.3% (39/90).
