@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Deteksi Penyakit Daun · EfficientNetB0</title>
+<meta name="description" content="Deteksi penyakit daun jagung, anggur, kentang dan tomat langsung di browser.">
+<meta name="theme-color" content="#155E35">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍃</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.16"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      fontFamily: { sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'] },
+      colors: {
+        leaf:   { DEFAULT: 'rgb(var(--leaf) / <alpha-value>)', soft: 'rgb(var(--leaf-soft) / <alpha-value>)', deep: 'rgb(var(--leaf-deep) / <alpha-value>)' },
+        soil:   { DEFAULT: 'rgb(var(--soil) / <alpha-value>)', soft: 'rgb(var(--soil-soft) / <alpha-value>)' },
+        paper:  'rgb(var(--paper) / <alpha-value>)',
+        ink:    { DEFAULT: 'rgb(var(--ink) / <alpha-value>)', muted: 'rgb(var(--ink-muted) / <alpha-value>)' },
+        line:   'rgb(var(--line) / <alpha-value>)',
+        danger: { DEFAULT: 'rgb(var(--danger) / <alpha-value>)', soft: 'rgb(var(--danger-soft) / <alpha-value>)' }
+      }
+    }
+  }
+};
+</script>
+<style>
+  :root {
+    --leaf: 21 94 53;        /* #155E35 deep leaf green, white text 7.9:1 */
+    --leaf-deep: 14 63 36;
+    --leaf-soft: 228 240 230;
+    --soil: 146 64 14;       /* #92400E amber soil, white text 7.1:1 */
+    --soil-soft: 254 243 199;
+    --paper: 248 246 240;
+    --ink: 28 33 29;
+    --ink-muted: 84 94 86;   /* 6.6:1 on paper */
+    --line: 222 219 208;
+    --danger: 153 27 27;
+    --danger-soft: 254 226 226;
+  }
+  html, body { background: rgb(var(--paper)); color: rgb(var(--ink)); }
+  :focus-visible { outline: 3px solid rgb(var(--soil)); outline-offset: 2px; border-radius: 10px; }
+  .grain { background-image: radial-gradient(rgb(var(--leaf) / .06) 1px, transparent 1px); background-size: 14px 14px; }
+  .spin { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+  .rise { animation: rise .35s ease-out both; } @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  .scan { animation: scan 1.6s ease-in-out infinite alternate; } @keyframes scan { from { top: 4%; } to { top: 92%; } }
+  @media (prefers-reduced-motion: reduce) { .spin, .rise, .scan { animation: none !important; } }
+  video { transform: translateZ(0); }
+</style>
+</head>
+<body class="font-sans antialiased min-h-screen">
+
+<div id="app"></div>
+<div id="modal"></div>
+<div id="toasts" class="fixed z-50 bottom-4 inset-x-0 flex flex-col items-center gap-2 px-4 pointer-events-none" aria-live="polite"></div>
+
+<input id="pick-file" type="file" accept="image/*" class="hidden">
+<input id="pick-camera" type="file" accept="image/*" capture="environment" class="hidden">
+
+<script src="https://unpkg.com/lucide@0.454.0/dist/umd/lucide.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.js"></script>
+<script src="model/examples.js"></script>
+<script src="model/model.js"></script>
+<script>
+/* ===================== Config (same rules as the Streamlit app) ===================== */
+const ORT_VERSION = '1.31.1';
+const INPUT_SIZE = 224;              // EfficientNetB0 input; model rescales 0-255 internally
+const CONFIDENCE_THRESHOLD = 0.60;   // below this the diagnosis is refused, like app.py
+const CLASS_NAMES = [
+  'Corn___Common_rust', 'Corn___Gray_leaf_spot', 'Corn___healthy',
+  'Grape___Black_rot', 'Grape___Esca_(Black_Measles)', 'Grape___healthy',
+  'Potato___Early_blight', 'Potato___Late_blight', 'Potato___healthy',
+  'Tomato___Early_blight', 'Tomato___Late_blight', 'Tomato___healthy'
+];
+const CROP_ID = { Corn: 'Jagung', Grape: 'Anggur', Potato: 'Kentang', Tomato: 'Tomat' };
+const COND_ID = {
+  Common_rust: 'Karat daun', Gray_leaf_spot: 'Bercak daun abu-abu', healthy: 'Sehat',
+  Black_rot: 'Busuk hitam', 'Esca_(Black_Measles)': 'Esca (campak hitam)',
+  Early_blight: 'Bercak kering', Late_blight: 'Hawar daun'
+};
+const COND_EN = {
+  Common_rust: 'Common rust', Gray_leaf_spot: 'Gray leaf spot', healthy: 'Healthy',
+  Black_rot: 'Black rot', 'Esca_(Black_Measles)': 'Esca / Black measles',
+  Early_blight: 'Early blight', Late_blight: 'Late blight'
+};
+function label(cls) {
+  const [crop, cond] = cls.split('___');
+  return { crop: CROP_ID[crop] || crop, cond: COND_ID[cond] || cond, en: COND_EN[cond] || cond, healthy: cond === 'healthy', raw: cls };
+}
+
+/* ===================== State ===================== */
+const S = {
+  model: 'loading',   // loading | ready | error
+  modelError: '',
+  stage: 'idle',      // idle | analyzing | result
+  preview: null,      // object/data URL of the chosen photo
+  result: null,       // { probs, idx, conf, ms, camURL }
+  view: 'cam',        // cam | orig
+  dragging: false
+};
+let session = null;
+
+/* ===================== Helpers ===================== */
+const $ = (s) => document.querySelector(s);
+function e(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+const pct = (x, d = 1) => (x * 100).toFixed(d).replace('.', ',') + '%';
+const icons = () => window.lucide && lucide.createIcons();
+function toast(msg, kind = 'ok') {
+  const el = document.createElement('div');
+  el.className = `rise pointer-events-auto max-w-sm w-full rounded-xl px-4 py-3 text-sm font-medium shadow-lg flex items-start gap-2 ${kind === 'err' ? 'bg-danger text-white' : 'bg-ink text-white'}`;
+  el.innerHTML = `<i data-lucide="${kind === 'err' ? 'alert-triangle' : 'check-circle-2'}" class="w-4 h-4 mt-0.5 shrink-0"></i><span>${e(msg)}</span>`;
+  $('#toasts').appendChild(el); icons();
+  setTimeout(() => el.remove(), 4200);
+}
+
+/* ===================== Model ===================== */
+async function loadModel() {
+  try {
+    if (!window.ort) throw new Error('Pustaka ONNX Runtime gagal dimuat. Periksa koneksi internet.');
+    if (!window.LEAF_MODEL_B64) throw new Error('File model/model.js tidak ditemukan di samping index.html.');
+    ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+    const bin = atob(window.LEAF_MODEL_B64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    window.LEAF_MODEL_B64 = null; // free the string
+    session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+    // Warm-up run so the first real photo is fast
+    await session.run({ image: new ort.Tensor('float32', new Float32Array(INPUT_SIZE * INPUT_SIZE * 3), [1, INPUT_SIZE, INPUT_SIZE, 3]) });
+    S.model = 'ready';
+  } catch (err) {
+    console.error(err);
+    S.model = 'error';
+    S.modelError = err && err.message ? err.message : String(err);
+  }
+  render();
+}
+
+/* Same preprocessing as app.py: PIL image.resize((224,224)) (bicubic, antialiased), raw 0-255 float32, NHWC.
+   The browser's own canvas downscaling is a different filter and the model is sensitive to it
+   (one test leaf dropped from 75% to 37%), so we reproduce PIL's resampler here. */
+function bicubic(x) { // PIL's bicubic kernel, a = -0.5
+  const a = -0.5; x = Math.abs(x);
+  if (x < 1) return ((a + 2) * x - (a + 3)) * x * x + 1;
+  if (x < 2) return (((x - 5) * x + 8) * x - 4) * a;
+  return 0;
+}
+function pilCoeffs(inSize, outSize) {
+  const scale = inSize / outSize, fscale = Math.max(scale, 1), support = 2 * fscale;
+  const out = [];
+  for (let xx = 0; xx < outSize; xx++) {
+    const center = (xx + 0.5) * scale;
+    const xmin = Math.max(Math.trunc(center - support + 0.5), 0);
+    const xmax = Math.min(Math.trunc(center + support + 0.5), inSize);
+    const w = []; let sum = 0;
+    for (let x = xmin; x < xmax; x++) { const k = bicubic((x - center + 0.5) / fscale); w.push(k); sum += k; }
+    out.push({ xmin, w: w.map(k => (sum ? k / sum : 0)) });
+  }
+  return out;
+}
+const clip8 = (v) => (v <= 0 ? 0 : v >= 255 ? 255 : Math.round(v));
+function pilResizeRGB(px, w, h, ow, oh) {
+  const cx = pilCoeffs(w, ow), cy = pilCoeffs(h, oh);
+  const tmp = new Float32Array(h * ow * 3);           // horizontal pass (PIL keeps uint8 between passes)
+  for (let y = 0; y < h; y++) for (let xx = 0; xx < ow; xx++) {
+    const { xmin, w: k } = cx[xx]; let r = 0, g = 0, b = 0;
+    for (let i = 0; i < k.length; i++) { const p = (y * w + xmin + i) * 4; r += px[p] * k[i]; g += px[p + 1] * k[i]; b += px[p + 2] * k[i]; }
+    const t = (y * ow + xx) * 3; tmp[t] = clip8(r); tmp[t + 1] = clip8(g); tmp[t + 2] = clip8(b);
+  }
+  const out = new Float32Array(oh * ow * 3);           // vertical pass
+  for (let yy = 0; yy < oh; yy++) {
+    const { xmin: ymin, w: k } = cy[yy];
+    for (let x = 0; x < ow; x++) {
+      let r = 0, g = 0, b = 0;
+      for (let i = 0; i < k.length; i++) { const t = ((ymin + i) * ow + x) * 3; r += tmp[t] * k[i]; g += tmp[t + 1] * k[i]; b += tmp[t + 2] * k[i]; }
+      const o = (yy * ow + x) * 3; out[o] = clip8(r); out[o + 1] = clip8(g); out[o + 2] = clip8(b);
+    }
+  }
+  return out;
+}
+function toTensor(img) {
+  // Very large phone photos are first brought down to 2048 px on the long side to keep memory low.
+  const s = Math.min(1, 2048 / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(1, Math.round(img.naturalWidth * s)), h = Math.max(1, Math.round(img.naturalHeight * s));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, w, h);
+  const data = pilResizeRGB(ctx.getImageData(0, 0, w, h).data, w, h, INPUT_SIZE, INPUT_SIZE);
+  return new ort.Tensor('float32', data, [1, INPUT_SIZE, INPUT_SIZE, 3]);
+}
+
+/* OpenCV-style JET colormap */
+function jet(v) {
+  const f = (x) => Math.max(0, Math.min(1, x));
+  return [f(1.5 - Math.abs(4 * v - 3)) * 255, f(1.5 - Math.abs(4 * v - 2)) * 255, f(1.5 - Math.abs(4 * v - 1)) * 255];
+}
+
+/* Bilinear upsample of the 7x7 Grad-CAM map (half-pixel centres, like cv2.resize) and blend like gradcam.py */
+function overlayCam(img, cam, gh, gw) {
+  const maxSide = 720;
+  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  const im = ctx.getImageData(0, 0, w, h), d = im.data;
+  const alpha = 0.4;
+  for (let y = 0; y < h; y++) {
+    const sy = Math.min(gh - 1, Math.max(0, (y + 0.5) * gh / h - 0.5)), y0 = Math.floor(sy), y1 = Math.min(gh - 1, y0 + 1), fy = sy - y0;
+    for (let x = 0; x < w; x++) {
+      const sx = Math.min(gw - 1, Math.max(0, (x + 0.5) * gw / w - 0.5)), x0 = Math.floor(sx), x1 = Math.min(gw - 1, x0 + 1), fx = sx - x0;
+      const v = (cam[y0 * gw + x0] * (1 - fx) + cam[y0 * gw + x1] * fx) * (1 - fy) + (cam[y1 * gw + x0] * (1 - fx) + cam[y1 * gw + x1] * fx) * fy;
+      const [r, g, b] = jet(Math.round(v * 255) / 255);
+      const k = (y * w + x) * 4;
+      d[k]     = Math.min(255, r * alpha + d[k]     * (1 - alpha * 0.5));
+      d[k + 1] = Math.min(255, g * alpha + d[k + 1] * (1 - alpha * 0.5));
+      d[k + 2] = Math.min(255, b * alpha + d[k + 2] * (1 - alpha * 0.5));
+    }
+  }
+  ctx.putImageData(im, 0, 0);
+  return c.toDataURL('image/jpeg', 0.9);
+}
+
+function loadImage(src) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => res(img);
+    img.onerror = () => rej(new Error('Gambar tidak dapat dibaca. Gunakan file JPG atau PNG.'));
+    img.src = src;
+  });
+}
+
+async function analyze(src) {
+  if (S.model !== 'ready') { toast(S.model === 'loading' ? 'Model masih dimuat, tunggu sebentar.' : 'Model gagal dimuat.', 'err'); return; }
+  if (S.preview && S.preview.startsWith('blob:')) URL.revokeObjectURL(S.preview);
+  S.preview = src; S.stage = 'analyzing'; S.result = null; S.view = 'cam';
+  render();
+  try {
+    const img = await loadImage(src);
+    await new Promise(r => setTimeout(r, 30)); // let the spinner paint
+    const t0 = performance.now();
+    const out = await session.run({ image: toTensor(img) });
+    const ms = performance.now() - t0;
+    const probs = Array.from(out.probs.data);
+    const idx = probs.indexOf(Math.max(...probs));
+    const [, gh, gw] = out.cam.dims;
+    const camURL = overlayCam(img, out.cam.data, gh, gw);
+    S.result = { probs, idx, conf: probs[idx], ms, camURL };
+    S.stage = 'result';
+    window.__lastResult = { probs, idx, conf: probs[idx], cls: CLASS_NAMES[idx], cam: Array.from(out.cam.data) }; // for automated tests
+  } catch (err) {
+    console.error(err);
+    S.stage = 'idle'; S.preview = null;
+    toast(err.message || 'Analisis gagal. Coba foto lain.', 'err');
+  }
+  render();
+  if (S.stage === 'result') document.getElementById('result')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
+
+function handleFile(file) {
+  if (!file) return;
+  if (!file.type.startsWith('image/')) { toast('File harus berupa gambar (JPG, JPEG atau PNG).', 'err'); return; }
+  analyze(URL.createObjectURL(file));
+}
+
+/* ===================== Camera ===================== */
+let stream = null;
+const isTouch = () => matchMedia('(pointer: coarse)').matches;
+
+async function openCamera() {
+  // On phones the native camera app gives the sharpest photo (autofocus, flash).
+  if (isTouch() || !navigator.mediaDevices?.getUserMedia || !window.isSecureContext) { $('#pick-camera').click(); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+  } catch (err) {
+    console.warn(err);
+    toast(err.name === 'NotAllowedError' ? 'Izin kamera ditolak. Izinkan kamera di pengaturan browser, atau unggah foto.' : 'Kamera tidak tersedia di perangkat ini. Silakan unggah foto.', 'err');
+    return;
+  }
+  $('#modal').innerHTML = `
+    <div class="fixed inset-0 z-40 bg-black/80 flex items-center justify-center p-4" data-close>
+      <div class="rise w-full max-w-xl bg-ink rounded-2xl overflow-hidden shadow-2xl" role="dialog" aria-modal="true" aria-label="Ambil foto daun">
+        <div class="relative bg-black aspect-[4/3]">
+          <video id="cam" autoplay playsinline muted class="w-full h-full object-cover"></video>
+          <div class="absolute inset-[12%] border-2 border-white/70 rounded-2xl pointer-events-none"></div>
+          <p class="absolute top-3 inset-x-0 text-center text-white/90 text-sm font-medium">Posisikan satu daun di dalam bingkai</p>
+        </div>
+        <div class="flex items-center justify-between gap-3 p-4">
+          <button id="cam-cancel" class="px-4 py-2.5 rounded-xl text-white/90 hover:bg-white/10 font-semibold">Batal</button>
+          <button id="cam-shot" class="w-16 h-16 rounded-full bg-white ring-4 ring-white/30 hover:scale-105 transition flex items-center justify-center" aria-label="Ambil foto">
+            <i data-lucide="camera" class="w-7 h-7 text-ink"></i>
+          </button>
+          <span class="w-[72px]"></span>
+        </div>
+      </div>
+    </div>`;
+  icons();
+  const v = $('#cam'); v.srcObject = stream;
+  $('#cam-shot').focus();
+  $('#cam-cancel').onclick = closeCamera;
+  $('#modal [data-close]').onclick = (ev) => { if (ev.target.hasAttribute('data-close')) closeCamera(); };
+  $('#cam-shot').onclick = () => {
+    if (!v.videoWidth) return;
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext('2d').drawImage(v, 0, 0);
+    closeCamera();
+    analyze(c.toDataURL('image/jpeg', 0.92));
+  };
+}
+function closeCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; $('#modal').innerHTML = '';
+}
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && stream) closeCamera(); });
+
+/* ===================== Views ===================== */
+function modelPill() {
+  if (S.model === 'ready') return `<span class="inline-flex items-center gap-1.5 rounded-full bg-leaf-soft text-leaf px-3 py-1 text-xs font-semibold"><span class="w-1.5 h-1.5 rounded-full bg-leaf"></span>Model siap</span>`;
+  if (S.model === 'error') return `<span class="inline-flex items-center gap-1.5 rounded-full bg-danger-soft text-danger px-3 py-1 text-xs font-semibold"><i data-lucide="x-circle" class="w-3.5 h-3.5"></i>Model gagal dimuat</span>`;
+  return `<span class="inline-flex items-center gap-1.5 rounded-full bg-soil-soft text-soil px-3 py-1 text-xs font-semibold"><i data-lucide="loader-2" class="w-3.5 h-3.5 spin"></i>Memuat model…</span>`;
+}
+
+function header() {
+  return `
+  <header class="border-b border-line bg-paper/90 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <a href="#" class="flex items-center gap-2.5 min-w-0" onclick="reset();return false;">
+        <span class="w-9 h-9 rounded-xl bg-leaf text-white flex items-center justify-center shrink-0"><i data-lucide="leaf" class="w-5 h-5"></i></span>
+        <span class="font-extrabold tracking-tight truncate">DaunSehat</span>
+      </a>
+      ${modelPill()}
+    </div>
+  </header>`;
+}
+
+function intro() {
+  return `
+  <section class="grain">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 pt-10 pb-8 sm:pt-14">
+      <p class="text-soil font-semibold text-sm tracking-wide uppercase">Klasifikasi penyakit daun · 12 kelas</p>
+      <h1 class="mt-2 text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.1] max-w-2xl">Foto daunnya, lihat diagnosisnya dalam hitungan detik.</h1>
+      <p class="mt-4 text-ink-muted max-w-xl text-base sm:text-lg">Model EfficientNetB0 untuk daun <b class="text-ink">jagung, anggur, kentang</b> dan <b class="text-ink">tomat</b>. Analisis berjalan di perangkat Anda, jadi foto tidak dikirim ke server mana pun.</p>
+    </div>
+  </section>`;
+}
+
+function picker() {
+  const disabled = S.model !== 'ready' ? 'disabled' : '';
+  const ex = (window.LEAF_EXAMPLES || []).map((x, i) => `
+      <button data-example="${i}" ${disabled} class="group flex items-center gap-2 rounded-xl border border-line bg-white px-2 py-1.5 pr-3 text-sm font-medium hover:border-leaf disabled:opacity-50 disabled:cursor-not-allowed">
+        <img src="${x.src}" alt="" class="w-8 h-8 rounded-lg object-cover">${e(x.label)}
+      </button>`).join('');
+  return `
+  <section class="max-w-5xl mx-auto px-4 sm:px-6">
+    <div id="drop" class="rounded-3xl border-2 border-dashed ${S.dragging ? 'border-leaf bg-leaf-soft' : 'border-line bg-white'} p-6 sm:p-10 transition-colors">
+      <div class="grid sm:grid-cols-2 gap-3 sm:gap-4">
+        <button id="btn-camera" ${disabled} class="flex items-center justify-center gap-3 rounded-2xl bg-leaf hover:bg-leaf-deep text-white font-bold text-lg py-5 px-6 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+          <i data-lucide="camera" class="w-6 h-6"></i>Ambil Foto
+        </button>
+        <button id="btn-upload" ${disabled} class="flex items-center justify-center gap-3 rounded-2xl bg-white border-2 border-leaf text-leaf hover:bg-leaf-soft font-bold text-lg py-5 px-6 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+          <i data-lucide="image-up" class="w-6 h-6"></i>Unggah Gambar
+        </button>
+      </div>
+      <p class="hidden sm:block text-center text-ink-muted text-sm mt-4">atau seret dan lepas foto daun ke sini (JPG, JPEG, PNG)</p>
+      ${S.model === 'error' ? `
+        <div class="mt-5 rounded-xl bg-danger-soft text-danger p-4 text-sm">
+          <p class="font-bold">Model tidak dapat dimuat.</p>
+          <p class="mt-1">${e(S.modelError)}</p>
+          <button onclick="location.reload()" class="mt-3 inline-flex items-center gap-1.5 font-semibold underline">Muat ulang halaman</button>
+        </div>` : ''}
+      ${ex ? `
+      <div class="mt-6 pt-5 border-t border-line">
+        <p class="text-sm text-ink-muted mb-3">Tidak ada daun di dekat Anda? Coba contoh dari data uji PlantDoc:</p>
+        <div class="flex flex-wrap gap-2">${ex}</div>
+      </div>` : ''}
+    </div>
+    <div class="grid sm:grid-cols-3 gap-3 mt-6 text-sm">
+      ${tip('sun', 'Cahaya cukup', 'Hindari bayangan keras dan foto yang buram.')}
+      ${tip('scan', 'Satu daun', 'Isi bingkai dengan satu daun, dekat dan fokus.')}
+      ${tip('sprout', '4 tanaman', 'Hanya jagung, anggur, kentang dan tomat yang didukung.')}
+    </div>
+  </section>`;
+}
+function tip(icon, t, d) {
+  return `<div class="flex gap-3 rounded-2xl bg-white border border-line p-4">
+    <span class="w-9 h-9 rounded-lg bg-soil-soft text-soil flex items-center justify-center shrink-0"><i data-lucide="${icon}" class="w-4 h-4"></i></span>
+    <div><p class="font-bold">${t}</p><p class="text-ink-muted">${d}</p></div></div>`;
+}
+
+function analyzingView() {
+  return `
+  <section class="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+    <div class="max-w-md mx-auto">
+      <div class="relative rounded-3xl overflow-hidden border border-line bg-white">
+        <img src="${e(S.preview)}" alt="Foto daun yang dianalisis" class="w-full max-h-[60vh] object-contain bg-ink/5">
+        <div class="scan absolute inset-x-0 h-1 bg-leaf shadow-[0_0_24px_6px_rgb(var(--leaf)/.6)]" style="top:4%"></div>
+      </div>
+      <p class="mt-4 flex items-center justify-center gap-2 font-semibold text-leaf"><i data-lucide="loader-2" class="w-5 h-5 spin"></i>Menganalisis kondisi daun…</p>
+    </div>
+  </section>`;
+}
+
+function topList(probs, n = 3) {
+  return probs.map((p, i) => ({ p, i })).sort((a, b) => b.p - a.p).slice(0, n).map(({ p, i }, r) => {
+    const L = label(CLASS_NAMES[i]);
+    return `<li>
+      <div class="flex justify-between gap-3 text-sm"><span class="${r === 0 ? 'font-bold' : 'text-ink-muted'} truncate">${e(L.crop)} · ${e(L.cond)}</span><span class="tabular-nums font-semibold">${pct(p)}</span></div>
+      <div class="mt-1 h-2 rounded-full bg-line/60 overflow-hidden"><div class="h-full rounded-full ${r === 0 ? 'bg-leaf' : 'bg-ink-muted/50'}" style="width:${(p * 100).toFixed(1)}%"></div></div>
+    </li>`;
+  }).join('');
+}
+
+function resultView() {
+  const R = S.result, L = label(CLASS_NAMES[R.idx]);
+  const ok = R.conf >= CONFIDENCE_THRESHOLD;
+  const imgSrc = ok && S.view === 'cam' ? R.camURL : S.preview;
+  return `
+  <section id="result" class="max-w-5xl mx-auto px-4 sm:px-6 py-8 scroll-mt-20">
+    <div class="rise grid lg:grid-cols-[1.1fr_1fr] gap-5 items-start">
+      <div class="rounded-3xl overflow-hidden border border-line bg-white">
+        ${ok ? `
+        <div class="flex p-1.5 gap-1 border-b border-line bg-paper" role="tablist" aria-label="Tampilan gambar">
+          ${['cam', 'orig'].map(v => `<button role="tab" aria-selected="${S.view === v}" data-view="${v}" class="flex-1 rounded-xl py-2 text-sm font-semibold ${S.view === v ? 'bg-white shadow-sm text-ink' : 'text-ink-muted hover:text-ink'}">${v === 'cam' ? 'Grad-CAM' : 'Foto asli'}</button>`).join('')}
+        </div>` : ''}
+        <img src="${e(imgSrc)}" alt="${ok && S.view === 'cam' ? 'Peta panas Grad-CAM di atas foto daun' : 'Foto daun yang diunggah'}" class="w-full max-h-[70vh] object-contain bg-ink/5">
+        ${ok && S.view === 'cam' ? `
+        <div class="px-4 py-3 text-xs text-ink-muted flex items-center gap-3">
+          <span>Rendah</span><span class="flex-1 h-2 rounded-full" style="background:linear-gradient(90deg,#00f,#0ff,#ff0,#f00)"></span><span>Tinggi</span>
+        </div>
+        <p class="px-4 pb-4 -mt-1 text-xs text-ink-muted">Area merah adalah bagian daun yang paling diperhatikan model saat mengambil keputusan.</p>` : ''}
+      </div>
+
+      <div class="space-y-4">
+        ${ok ? `
+        <div class="rounded-3xl p-6 ${L.healthy ? 'bg-leaf text-white' : 'bg-white border border-line'}">
+          <span class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${L.healthy ? 'bg-white/15 text-white' : 'bg-soil-soft text-soil'}">
+            <i data-lucide="${L.healthy ? 'shield-check' : 'bug'}" class="w-3.5 h-3.5"></i>${L.healthy ? 'Daun sehat' : 'Penyakit terdeteksi'}
+          </span>
+          <p class="mt-4 text-sm font-semibold ${L.healthy ? 'text-white/80' : 'text-ink-muted'}">${e(L.crop)}</p>
+          <h2 class="text-3xl font-extrabold tracking-tight leading-tight">${e(L.cond)}</h2>
+          <p class="text-sm ${L.healthy ? 'text-white/80' : 'text-ink-muted'}">${e(L.en)} · <code class="text-xs">${e(L.raw)}</code></p>
+          <div class="mt-5">
+            <div class="flex justify-between text-sm font-semibold"><span>Tingkat keyakinan</span><span class="tabular-nums">${pct(R.conf, 2)}</span></div>
+            <div class="mt-1.5 h-3 rounded-full ${L.healthy ? 'bg-white/20' : 'bg-line/60'} overflow-hidden"><div class="h-full rounded-full ${L.healthy ? 'bg-white' : 'bg-soil'}" style="width:${(R.conf * 100).toFixed(1)}%"></div></div>
+          </div>
+        </div>` : `
+        <div class="rounded-3xl p-6 bg-soil-soft border border-soil/20">
+          <span class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold bg-white text-soil"><i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i>Tidak didukung atau kurang jelas</span>
+          <h2 class="mt-4 text-2xl font-extrabold tracking-tight">Model tidak cukup yakin</h2>
+          <p class="mt-2 text-sm text-ink">Tingkat keyakinan model terlalu rendah (<b>${pct(R.conf, 2)}</b> &lt; ${Math.round(CONFIDENCE_THRESHOLD * 100)}%). Sistem menolak memberikan diagnosis pasti untuk menghindari kesalahan prediksi. Silakan foto satu daun yang lebih fokus dan jelas (jagung, anggur, kentang atau tomat).</p>
+        </div>`}
+
+        <div class="rounded-3xl p-6 bg-white border border-line">
+          <h3 class="font-bold">${ok ? '3 kemungkinan teratas' : 'Tebakan model (tidak dipakai sebagai diagnosis)'}</h3>
+          <ul class="mt-4 space-y-3">${topList(R.probs)}</ul>
+          <p class="mt-4 text-xs text-ink-muted flex items-center gap-1.5"><i data-lucide="cpu" class="w-3.5 h-3.5"></i>Dianalisis di perangkat Anda dalam ${Math.round(R.ms)} ms</p>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <button id="again-camera" class="flex items-center justify-center gap-2 rounded-2xl bg-leaf hover:bg-leaf-deep text-white font-bold py-3.5"><i data-lucide="camera" class="w-5 h-5"></i>Foto lagi</button>
+          <button id="again-upload" class="flex items-center justify-center gap-2 rounded-2xl border-2 border-leaf text-leaf hover:bg-leaf-soft font-bold py-3.5"><i data-lucide="image-up" class="w-5 h-5"></i>Unggah lain</button>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function footer() {
+  return `
+  <footer class="max-w-5xl mx-auto px-4 sm:px-6 pb-10 pt-4">
+    <div class="rounded-2xl bg-white border border-line p-4 sm:p-5 text-sm text-ink-muted flex gap-3">
+      <i data-lucide="info" class="w-5 h-5 shrink-0 text-soil mt-0.5"></i>
+      <p><b class="text-ink">Disclaimer:</b> Hasil analisis sistem ini merupakan indikasi awal. Untuk penanganan dan verifikasi diagnosis tanaman yang akurat, konsultasikan dengan penyuluh atau ahli pertanian setempat.</p>
+    </div>
+    <p class="text-xs text-ink-muted mt-4 text-center">EfficientNetB0 V4 (transfer learning, adaptasi 2 fase) · akurasi uji: lab 95,5%, kentang Jawa Tengah 77,6%, PlantDoc 46,1%</p>
+  </footer>`;
+}
+
+function render() {
+  $('#app').innerHTML = header() + (S.stage === 'idle' ? intro() + picker() : S.stage === 'analyzing' ? analyzingView() : resultView()) + footer();
+  bind(); icons();
+}
+
+function reset() { S.stage = 'idle'; S.result = null; render(); window.scrollTo(0, 0); }
+
+function bind() {
+  $('#btn-camera') && ($('#btn-camera').onclick = openCamera);
+  $('#btn-upload') && ($('#btn-upload').onclick = () => $('#pick-file').click());
+  $('#again-camera') && ($('#again-camera').onclick = openCamera);
+  $('#again-upload') && ($('#again-upload').onclick = () => $('#pick-file').click());
+  document.querySelectorAll('[data-example]').forEach(b => b.onclick = () => analyze(window.LEAF_EXAMPLES[+b.dataset.example].src));
+  document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { S.view = b.dataset.view; render(); });
+  const drop = $('#drop');
+  if (drop) {
+    drop.ondragover = (ev) => { ev.preventDefault(); if (!S.dragging) { S.dragging = true; drop.classList.add('border-leaf', 'bg-leaf-soft'); } };
+    drop.ondragleave = () => { S.dragging = false; drop.classList.remove('border-leaf', 'bg-leaf-soft'); };
+    drop.ondrop = (ev) => { ev.preventDefault(); S.dragging = false; handleFile(ev.dataTransfer.files[0]); };
+  }
+}
+
+for (const id of ['#pick-file', '#pick-camera']) {
+  $(id).onchange = (ev) => { handleFile(ev.target.files[0]); ev.target.value = ''; };
+}
+// Paste a photo from the clipboard (handy on laptops)
+document.addEventListener('paste', (ev) => {
+  const f = [...(ev.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
+  if (f) handleFile(f);
+});
+
+render();
+setTimeout(loadModel, 50);
+</script>
+</body>
+</html>

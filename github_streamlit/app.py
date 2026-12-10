@@ -27,10 +27,10 @@ def resolve_existing_path(*candidates):
     return first if os.path.isabs(first) else os.path.join(APP_DIR, first)
 
 MODEL_PATH = resolve_existing_path(
-    "Model/efficientnet_adapted_v3.keras",
-    "efficientnet_adapted_v3.keras",
-    "Dataset_finpro_AI/outputs/models/efficientnet_adapted_v3.keras",
-    "/content/drive/MyDrive/Dataset_finpro_AI/outputs/models/efficientnet_adapted_v3.keras",
+    "Model/efficientnet_adapted_v4_noleak.keras",
+    "efficientnet_adapted_v4_noleak.keras",
+    "Dataset_finpro_AI/outputs/models/efficientnet_adapted_v4_noleak.keras",
+    "/content/drive/MyDrive/Dataset_finpro_AI/outputs/models/efficientnet_adapted_v4_noleak.keras",
 )
 
 CLASS_NAMES_PATH = resolve_existing_path(
