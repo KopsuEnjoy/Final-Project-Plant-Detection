@@ -34,8 +34,36 @@ The notebooks were run on Google Colab (GPU) with the dataset on Google Drive. T
 | Central Java potato field photos | 1,102 | 77.6% | 75.0–80.0% |
 | PlantDoc web photos (original labels) | 102 | 46.1% | 36.7–55.7% |
 
-For comparison, the MobileNetV2 baseline trained on lab photos only scored about 96.6% on lab
-photos but 35.3% on the Central Java photos.
+For comparison, the MobileNetV2 baseline trained on lab photos only scored about 96% on lab
+photos (95.6–96.6% over 3 seeds) but only 21–35% on the Central Java photos.
+
+![Accuracy of every model on the 3 test sets](results/all_versions_comparison_chart.png)
+
+The chart (last cell of `CodeV2.1 (Current).ipynb`) compares all four models. Read it with these caveats:
+MobileNetV2 was tested on all 1,296 Central Java photos (it never saw any of them); V1 was trained on
+15 of the 102 PlantDoc test photos, so its PlantDoc bar uses the other 87; V3's PlantDoc result is
+inflated by the leak described below. On the Central Java photos V1 (77.9%) and V4 (77.6%) are
+practically equal.
+
+## Data
+
+| Data | Photos | Used for |
+|---|---|---|
+| Lab photos (12 classes) | 9,376 train / 2,000 val / 2,006 test | Training, validation, internal test. The split is the dataset's own `Train`/`Val`/`Test` folders (about 70/15/15), listed in `split_dataset.csv` |
+| Central Java potato photos ([Mendeley](https://data.mendeley.com/datasets/ptz377bwb8)) | 1,296 (Fungi 748, Phytopthora 347, Healthy 201) | 194 (15%, stratified, `random_state=42`) for training, 1,102 for testing |
+| PlantDoc web photos | 674 extra training photos (722 minus 48 duplicates) + 102 test photos | Training and external test |
+
+Class mapping for the Central Java photos: `Phytopthora` → Potato Late blight, `Healthy` → Potato
+healthy, `Fungi` → Potato Early blight. The last one is an assumption: the dataset's "Fungi" class
+covers fungal diseases in general, and early blight is only one of them.
+
+## Training (V4)
+
+EfficientNetB0 with ImageNet weights, input 224×224, augmentation (flip, rotation, zoom, contrast,
+shift), dropout 0.3, balanced class weights, batch 32. Phase 1 trains only the new head (up to 10
+epochs, learning rate 1e-3, early stopping patience 3). Phase 2 unfreezes the top 60 layers except
+BatchNorm (up to 10 epochs, learning rate 1e-5, patience 4). One run, seed 123. The checkpoint with
+the lowest validation loss (lab photos) is kept.
 
 ## Why V4
 
@@ -62,6 +90,10 @@ The 95% intervals overlap, so V4 is not clearly better here. The threshold is no
   confidence, and a confidence threshold alone does not fix this.
 - Results come from a single training run (one seed) and small external test sets.
 - PlantDoc labels are the dataset's original labels and some look wrong.
+- The Central Java "Fungi" photos are labelled Early blight (see Data), which may not hold for every photo.
+- The best checkpoint is chosen on lab validation photos, not on field photos.
+- The perceptual-hash duplicate check was run for PlantDoc only. Lab train vs test and the 194 vs 1,102
+  Central Java photos have not been checked for near-duplicates.
 
 The datasets are not included in this repo.
 
