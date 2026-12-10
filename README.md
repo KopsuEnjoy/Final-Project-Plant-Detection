@@ -14,7 +14,7 @@ confidence threshold that refuses unclear photos.
 | `notebooks/Retrain_V4_NoLeak.ipynb` | Final model (V4): duplicate check, retraining and evaluation |
 | `notebooks/Uji_Luar_Cakupan_V4.ipynb` | Out-of-scope test: 147 leaves from plants/diseases outside the 12 classes |
 | `results/` | Outputs of the V4 notebooks: summary CSV, reports, confusion matrices, predictions, out-of-scope results, and `leak_check/` (the duplicate photos found) |
-| `notebooks/archive/` | Earlier notebooks and the V3 training script, kept for history (see its README) |
+| `models/` | The two earlier EfficientNetB0 models (V1 and Extra Trained) that CodeV2.1 evaluates but does not train |
 | `hf_space/` | Gradio version of the app for a Hugging Face Space (uses the same V4 model) |
 | `hf_space_docker_option/` | Dockerfile to run the Streamlit app as a Docker Space |
 
