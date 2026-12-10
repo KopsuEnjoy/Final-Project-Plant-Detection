@@ -1,15 +1,16 @@
-# Earlier EfficientNetB0 models
+# Earlier EfficientNetB0 model (V1)
 
-These are the two intermediate models that `notebooks/CodeV2.1 (Current).ipynb` loads and evaluates
-but does not train. They were trained in an earlier notebook (CodeV2 Old, not included in this repo).
+This is the intermediate model that `notebooks/CodeV2.1 (Current).ipynb` loads and evaluates
+but does not train. It was trained in an earlier notebook (CodeV2 Old, not included in this repo).
 The final model is `github_streamlit/Model/efficientnet_adapted_v4_noleak.keras`.
+
+V1 was trained on 9,376 lab photos, 194 Central Java photos (15%) and 15 PlantDoc test photos.
 
 | File | Original name on Drive | Saved | Used in CodeV2.1 |
 |---|---|---|---|
 | `efficientnet_v1_adapted_final.keras` | `outputs/models/efficientnet_adapted_final.keras` | 21 Nov 2026 | V1 evaluation (lab, Central Java, PlantDoc) |
-| `efficientnet_extra_trained.keras` | `outputs/models/efficientnet_extra_trained.keras` | 20 Nov 2026 | "Extra Trained" evaluation on PlantDoc |
 
-Both were saved with Keras 3.13.2 and load with Keras 3.13 to 3.16.
+It was saved with Keras 3.13.2 and loads with Keras 3.13 to 3.16.
 
 ## V1 on the same Central Java test photos as V3 and V4
 
